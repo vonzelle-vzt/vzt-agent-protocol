@@ -158,6 +158,47 @@ test('gitignored build artifacts (node_modules, .env) are not a breach', () => {
   }
 });
 
+// The real bootstrap plants SYMLINKS, including nested ones in a monorepo
+// (packages/x/node_modules). `node_modules/` in .gitignore matches a directory,
+// not a symlink, so a scan that trusts --exclude-standard alone flags every one.
+test('bootstrap node_modules / .env SYMLINKS (nested too) are not a breach', () => {
+  const { tmp, muxDir, specPath } = scaffold({ gitignore: 'node_modules/\n.env\n' });
+  try {
+    run('ship-dispatch', specPath, muxDir);
+    const w = wt(muxDir, 'u1');
+    fs.writeFileSync(path.join(w, 'a.txt'), 'ok\n');
+    const target = fs.mkdtempSync(path.join(tmp, 'deps-'));
+    fs.symlinkSync(target, path.join(w, 'node_modules'));
+    fs.mkdirSync(path.join(w, 'packages', 'x'), { recursive: true });
+    fs.symlinkSync(target, path.join(w, 'packages', 'x', 'node_modules'));
+    const envFile = path.join(tmp, 'env-src');
+    fs.writeFileSync(envFile, 'K=1\n');
+    fs.symlinkSync(envFile, path.join(w, '.env.local'));
+
+    const out = run('ship-supervise', specPath, muxDir);
+    assert.match(out, /u1 … PASS/, `bootstrap symlinks were read as writes:\n${out}`);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+// The exemption is for symlinks only: a real file the agent wrote under a
+// non-ignored path is still a breach.
+test('a real out-of-scope file named like a seed is still a breach', () => {
+  const { tmp, muxDir, specPath } = scaffold({ gitignore: 'node_modules/\n' });
+  try {
+    run('ship-dispatch', specPath, muxDir);
+    const w = wt(muxDir, 'u1');
+    fs.writeFileSync(path.join(w, 'a.txt'), 'ok\n');
+    fs.writeFileSync(path.join(w, '.env.production'), 'REAL=1\n');
+    const out = run('ship-supervise', specPath, muxDir);
+    assert.match(out, /u1 … SCOPE_BREACH/);
+    assert.match(out, /\.env\.production/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test('a breach is caught even when the agent COMMITTED it (not just left it dirty)', () => {
   const { tmp, muxDir, specPath } = scaffold();
   try {

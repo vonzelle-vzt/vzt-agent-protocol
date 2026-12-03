@@ -2413,9 +2413,17 @@ function auditScope(wt, base, filesInScope) {
         .split('\n').map((l) => l.trim()).filter(Boolean);
     } catch { return []; }
   };
+  // `.gitignore`'s `node_modules/` (trailing slash) matches a directory but NOT the
+  // symlink the bootstrap plants, so `--exclude-standard` lets those through. A
+  // bootstrap seed is a symlink named node_modules or .env*: drop exactly those.
+  const isBootstrapSeed = (p) => {
+    const name = path.basename(p.replace(/\/$/, ''));
+    if (name !== 'node_modules' && !name.startsWith('.env')) return false;
+    try { return fs.lstatSync(path.join(wt, p.replace(/\/$/, ''))).isSymbolicLink(); } catch { return false; }
+  };
   const touched = new Set([
     ...lines(['diff', '--name-only', base]),
-    ...lines(['ls-files', '--others', '--exclude-standard']),
+    ...lines(['ls-files', '--others', '--exclude-standard']).filter((p) => !isBootstrapSeed(p)),
   ]);
   return [...touched].filter((p) => !pathInScope(p, filesInScope)).sort();
 }
