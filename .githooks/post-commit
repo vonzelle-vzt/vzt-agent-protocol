@@ -8,5 +8,6 @@
 [ "$(git symbolic-ref --short -q HEAD)" = main ] || exit 0
 root=$(git rev-parse --show-toplevel)
 mkdir -p "$HOME/.vzt"
-nohup node "$root/cli/vzt-agent.js" sync >"$HOME/.vzt/sync.log" 2>&1 &
+# After the sync, vzt-orca-flow refreshes its vendored refs, skill and hooks from it.
+nohup sh -c 'node "$1/cli/vzt-agent.js" sync >"$HOME/.vzt/sync.log" 2>&1; command -v vzt-orca-flow >/dev/null 2>&1 && vzt-orca-flow autosync >>"$HOME/.vzt/orca-flow-autosync.log" 2>&1' sh "$root" </dev/null >/dev/null 2>&1 &
 exit 0
