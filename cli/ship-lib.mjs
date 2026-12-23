@@ -203,6 +203,8 @@ export function validateSpec(spec, opts = {}) {
     if (!spec.root.startsWith('/')) errs.push(`root must be an absolute path (got "${spec.root}")`);
     if (spec.root.includes('..')) errs.push('root must not contain ".."');
   }
+  if ('baseRef' in spec && (typeof spec.baseRef !== 'string' || !spec.baseRef.trim() || spec.baseRef.startsWith('-')))
+    errs.push('baseRef must name a branch, tag or commit');
   if (!Array.isArray(spec.units) || spec.units.length === 0) {
     errs.push('spec has no units — nothing to ship');
     return errs; // everything below assumes units exist
@@ -231,6 +233,10 @@ export function validateSpec(spec, opts = {}) {
     if (!u.machineCheck || !String(u.machineCheck).trim())
       errs.push(`unit ${id}: no machineCheck — if you cannot name the command that proves it done, it is not specified`);
     if (!u.expect || !String(u.expect).trim()) errs.push(`unit ${id}: no expect — a check with no expected output proves nothing`);
+
+    // `ship-check --baseline` accepts an already-passing check only with a reason.
+    if ('baselineGreen' in u && (typeof u.baselineGreen !== 'string' || !u.baselineGreen.trim()))
+      errs.push(`unit ${id}: baselineGreen must be the reason its check already passes, as text`);
 
     if (u.agentType && !AGENT_TYPES.includes(u.agentType))
       errs.push(`unit ${id}: unknown agentType "${u.agentType}" (installed: ${AGENT_TYPES.join(', ')})`);

@@ -1,0 +1,125 @@
+/** `ship-check --baseline`: every machineCheck must be seen FAILING on the base commit. */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { validateSpec } from '../cli/ship-lib.mjs';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const CLI = path.join(ROOT, 'cli', 'vzt-agent.js');
+const git = (cwd, ...a) => execFileSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { encoding: 'utf8' }).trim();
+
+function scaffold(units, extra = {}) {
+  const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'vzt-bl-')));
+  git(repo, 'init', '-q', '-b', 'main', '.');
+  fs.writeFileSync(path.join(repo, 'app.txt'), 'old\n');
+  git(repo, 'add', '-A'); git(repo, 'commit', '-qm', 'base');
+  const spec = {
+    specVersion: 1, slug: 'bl', title: 'B', root: repo, contract: 'c',
+    units: units.map((u, i) => ({ id: `u${i + 1}`, title: 't', brief: 'b', expect: 'exit 0', filesInScope: [`f${i + 1}.txt`], ...u })),
+    integration: { machineCheck: 'true', expect: 'ok' }, ...extra,
+  };
+  const dir = path.join(repo, '.vzt', 'ship', 'bl');
+  fs.mkdirSync(dir, { recursive: true });
+  const specPath = path.join(dir, 'SPEC.md');
+  const save = () => fs.writeFileSync(specPath, `# B\n\n<!-- vzt-spec -->\n\`\`\`json\n${JSON.stringify(spec, null, 2)}\n\`\`\`\n`);
+  save();
+  const run = (...a) => { const r = spawnSync(process.execPath, [CLI, 'ship-check', specPath, ...a], { encoding: 'utf8' }); return { code: r.status, out: r.stdout + r.stderr }; };
+  const record = () => JSON.parse(fs.readFileSync(path.join(dir, 'BASELINE.json'), 'utf8'));
+  return { repo, spec, save, specPath, run, record };
+}
+const RED = { machineCheck: 'grep -q new app.txt' };
+
+test('red checks pass the baseline; the record pins the spec and the resolved base', () => {
+  const s = scaffold([RED, RED]);
+  const r = s.run('--baseline');
+  assert.equal(r.code, 0, r.out);
+  const rec = s.record();
+  assert.deepEqual(rec.results.map((x) => x.state), ['red', 'red']);
+  assert.equal(rec.baseSha, git(s.repo, 'rev-parse', 'HEAD'));
+  assert.match(rec.specHash, /^[0-9a-f]{64}$/);
+  assert.equal(git(s.repo, 'worktree', 'list').split('\n').length, 1, 'the scratch worktree is gone');
+  assert.equal(fs.readFileSync(path.join(s.repo, 'app.txt'), 'utf8'), 'old\n');
+});
+
+test('an already-green check fails the baseline unless the unit says why', () => {
+  const s = scaffold([{ machineCheck: 'grep -q old app.txt' }, RED]);
+  const r = s.run('--baseline');
+  assert.equal(r.code, 1);
+  assert.match(r.out, /already green: u1/);
+  assert.equal(s.run().code, 0, 'plain ship-check is unchanged');
+  s.spec.units[0].baselineGreen = 'refactor that pins behaviour'; s.save();
+  assert.equal(s.run('--baseline').code, 0);
+  assert.ok(validateSpec({ ...s.spec, units: [{ ...s.spec.units[0], baselineGreen: '' }, s.spec.units[1]] }).some((e) => /baselineGreen/.test(e)));
+});
+
+test('a missing tool or a timeout is inconclusive, not red', () => {
+  const s = scaffold([{ machineCheck: 'no-such-tool-xyz --run' }, { machineCheck: 'sleep 30 & wait' }]);
+  const t0 = Date.now();
+  const r = s.run('--baseline', '--timeout-ms', '700');
+  assert.equal(r.code, 1);
+  assert.match(r.out, /inconclusive: u1, u2/);
+  assert.ok(Date.now() - t0 < 15000, 'a child that outlives the timeout must not hang the run');
+});
+
+test('a missing file is red only when the unit is going to write it', () => {
+  const s = scaffold([
+    { machineCheck: 'bash tests/new.sh', filesInScope: ['tests/new.sh'] },
+    { machineCheck: 'bash tests/typo.sh', filesInScope: ['tests/other.sh'] },
+  ]);
+  s.run('--baseline');
+  assert.deepEqual(s.record().results.map((x) => x.state), ['red', 'inconclusive']);
+});
+
+test('dependent units are reported, not run; one check cannot leak into the next', () => {
+  const s = scaffold([
+    { machineCheck: 'echo new > app.txt; touch leak.txt; exit 1' },
+    { machineCheck: 'grep -q new app.txt || test -f leak.txt' },
+    { machineCheck: 'true', dependsOn: ['u1'] },
+  ]);
+  const r = s.run('--baseline');
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(s.record().results.map((x) => x.state), ['red', 'red', 'not-provable']);
+});
+
+test('baseRef is the base that is tested, and must be a plain ref', () => {
+  const s = scaffold([RED, RED]);
+  const old = git(s.repo, 'rev-parse', 'HEAD');
+  fs.writeFileSync(path.join(s.repo, 'app.txt'), 'new\n');
+  git(s.repo, 'commit', '-qm', 'done', '--', 'app.txt');
+  assert.equal(s.run('--baseline').code, 1, 'green at HEAD');
+  s.spec.baseRef = old; s.save();
+  assert.equal(s.run('--baseline').code, 0, 'red at baseRef');
+  assert.equal(s.record().baseSha, old);
+  assert.ok(validateSpec({ ...s.spec, baseRef: '--force' }).some((e) => /baseRef/.test(e)));
+});
+
+test('ship-watch warns about a missing or stale baseline and still runs', () => {
+  const s = scaffold([RED, RED]);
+  const watch = () => {
+    const r = spawnSync(process.execPath, [CLI, 'ship-watch', s.specPath, '--mux', 'vscode', '--timeout-ms', '300'], {
+      encoding: 'utf8', env: { ...process.env, VZT_VSCODE_DIR: path.join(s.repo, '..', path.basename(s.repo) + '-mux'), VZT_VSCODE_DRAIN_GRACE_MS: '30', VZT_START_GRACE_MS: '30' } });
+    return r.stdout + r.stderr;
+  };
+  let out = watch();
+  assert.match(out, /no baseline/); assert.match(out, /wave 1/);
+  s.run('--baseline');
+  git(s.repo, 'add', '.vzt'); git(s.repo, 'commit', '-qm', 'spec');
+  assert.doesNotMatch(watch(), /baseline/, 'committing the spec does not make it stale');
+  s.spec.title = 'changed'; s.save();
+  assert.match(watch(), /the spec changed/);
+});
+
+test('the worker contract ships, stays short, and every unit prompt points at it', () => {
+  const file = path.join(ROOT, 'templates', 'worker-contract.md');
+  const text = fs.readFileSync(file, 'utf8');
+  assert.ok(text.trim().split('\n').length < 25, 'keep it under 25 lines');
+  for (const w of ['PASS', 'ISSUES', 'BLOCKED', 'one-way door', 'traced', 'Pass this contract on']) assert.ok(text.includes(w), w);
+  const s = scaffold([RED, RED]);
+  const r = spawnSync(process.execPath, [CLI, 'ship-dispatch', s.specPath, '--mux', 'orca'], { encoding: 'utf8' });
+  assert.ok((r.stdout + r.stderr).includes(file), 'unit prompt names the contract by a path that exists');
+  assert.ok(fs.readFileSync(path.join(ROOT, 'workflows', 'vzt-ship.js'), 'utf8').includes('worker-contract.md'));
+});
