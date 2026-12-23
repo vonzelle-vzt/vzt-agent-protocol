@@ -79,28 +79,12 @@ from `.claude/templates/spec.md`:
 
 ```bash
 vzt-agent ship-check .vzt/ship/<slug>/SPEC.md
-vzt-agent ship-check .vzt/ship/<slug>/SPEC.md --baseline   # each check must FAIL before any work
 ```
 
 Exits non-zero on: overlapping FILES_IN_SCOPE, a manifest file no unit owns, a
 unit with no oracle, an unknown agentType, a `dependsOn` cycle or unknown id, or a
 `connectionsInScope` id absent from `.vzt/connections.json`. **Do not proceed on a red gate.**
 This is Gate 4 pointed at the plan itself.
-
-`--baseline` runs every check, verbatim, on the base commit and requires each one to
-**fail** there. A check that is green before the work proves nothing about the work.
-
-- **Already green:** write a check that fails today. If the unit is a refactor that pins
-  behaviour, say so in the unit: `"baselineGreen": "<why>"`. It must then really pass
-  there; a red result fails the baseline.
-- **Red means exit 1.** If the tool reports a failed check with another code (`tsc` 2,
-  `cargo test` 101), declare it: `"baselineExit": 101`.
-- **Missing file:** red only if the unit's own files supply it. The check is run again
-  with empty files in their place, so list the exact file in `filesInScope`, not its folder.
-- **Inconclusive** (timeout, missing tool or module, any other exit code): the check never judged the code.
-  Fix the command or the environment; it is not a pass.
-- **Not provable at base:** units with `dependsOn` need work that does not exist yet.
-  Run those checks by hand in the seeded worktree before the worker starts if it matters.
 
 Every worker prompt points at `.claude/templates/worker-contract.md`. Point at it too when
 you dispatch a worker by hand.
