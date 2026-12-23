@@ -683,8 +683,15 @@ a vibe.
 
 ## Release notes
 
-### 1.21.0 — one worker contract, two new skills, a quieter router
+### 1.21.0 — checks that can fail, one worker contract, a quieter router
 
+- **`vzt-agent ship-check <SPEC> --baseline`** runs every `machineCheck`, verbatim, on
+  the base commit before any work. Each must fail there. A check that already passes
+  is an error unless the unit says why in `baselineGreen`. Red means exit 1, or the
+  unit's `baselineExit`. A timeout, a missing tool or any other exit code is reported
+  as inconclusive, never as a pass. Units with `dependsOn` are listed as not
+  provable at base. `ship-watch` warns when the record is missing or stale; it does not
+  refuse yet.
 - **`baseRef`** in a SPEC sets the commit that unit worktrees branch from.
 - **`templates/worker-contract.md`**: one short contract every worker prompt points to.
 - **New skills:** `/vzt-verify` and `/vzt-correct`. `/vzt-fable-mode` gains the evidence
