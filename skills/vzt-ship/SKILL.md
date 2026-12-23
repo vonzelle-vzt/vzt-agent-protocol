@@ -95,6 +95,8 @@ This is Gate 4 pointed at the plan itself.
   there; a red result fails the baseline.
 - **Red means exit 1.** If the tool reports a failed check with another code (`tsc` 2,
   `cargo test` 101), declare it: `"baselineExit": 101`.
+- **Missing file:** red only if the unit's own files supply it. The check is run again
+  with empty files in their place, so list the exact file in `filesInScope`, not its folder.
 - **Inconclusive** (timeout, missing tool or module, any other exit code): the check never judged the code.
   Fix the command or the environment; it is not a pass.
 - **Not provable at base:** units with `dependsOn` need work that does not exist yet.

@@ -94,6 +94,23 @@ test('an absent scoped file in the arguments does not excuse a missing tool', ()
   assert.deepEqual(s.record().results.map((x) => x.state), ['inconclusive', 'red', 'inconclusive', 'red']);
 });
 
+test('a planned file excuses a missing one only where the tool would really find it', () => {
+  const s = scaffold([
+    { machineCheck: 'bash ./check.sh', filesInScope: ['scripts/check.sh'] },
+    { machineCheck: 'mkdir -p sub && cd sub && bash ../check.sh', filesInScope: ['scripts/deep/check.sh'] },
+    { machineCheck: 'bash ./check', filesInScope: ['check.sh'] },
+    { machineCheck: `node -e 'require("review_pkg")'`, filesInScope: ['src/review_pkg.js'] },
+    { machineCheck: 'bash "checks/new test.sh"', filesInScope: ['checks/new test.sh'] },
+    { machineCheck: './bin/tool --run', filesInScope: ['bin/tool'] },
+    { machineCheck: 'bash tests/late.sh && never-installed-tool', filesInScope: ['tests/late.sh'] },
+    { machineCheck: 'bash api/check.sh', filesInScope: ['api/'] },
+  ]);
+  const r = s.run('--baseline');
+  const no = 'inconclusive';
+  assert.deepEqual(s.record().results.map((x) => x.state), [no, no, no, no, 'red', 'red', no, no], r.out);
+  assert.equal(git(s.repo, 'status', '--short', '--untracked-files=all').split('\n').filter((l) => !l.includes('.vzt/')).join(''), '', 'placeholders stay in the scratch tree');
+});
+
 test('ignored build output from one check never reaches the next', () => {
   const s = scaffold([{ machineCheck: 'touch generated.txt; exit 1' }, { machineCheck: 'test -f generated.txt' }]);
   fs.writeFileSync(path.join(s.repo, '.gitignore'), 'generated.txt\n');
