@@ -234,6 +234,12 @@ export function validateSpec(spec, opts = {}) {
       errs.push(`unit ${id}: no machineCheck — if you cannot name the command that proves it done, it is not specified`);
     if (!u.expect || !String(u.expect).trim()) errs.push(`unit ${id}: no expect — a check with no expected output proves nothing`);
 
+    // `ship-check --baseline` accepts an already-passing check only with a reason.
+    if ('baselineGreen' in u && (typeof u.baselineGreen !== 'string' || !u.baselineGreen.trim()))
+      errs.push(`unit ${id}: baselineGreen must be the reason its check already passes, as text`);
+    if ('baselineExit' in u && !(Number.isInteger(u.baselineExit) && u.baselineExit >= 1 && u.baselineExit <= 125))
+      errs.push(`unit ${id}: baselineExit must be the exit code (1-125) its check fails with`);
+
     if (u.agentType && !AGENT_TYPES.includes(u.agentType))
       errs.push(`unit ${id}: unknown agentType "${u.agentType}" (installed: ${AGENT_TYPES.join(', ')})`);
 

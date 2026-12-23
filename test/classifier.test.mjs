@@ -658,6 +658,7 @@ test('vzt-verify and vzt-correct ship with their hard rules and the MIT notice',
   for (const level of ['said', 'cited', 'traced', 'ran', 'seen']) {
     assert.ok(read('skills', 'vzt-fable-mode', 'SKILL.md').includes(`\`${level}\``) && read('templates', 'worker-contract.md').includes(`\`${level}\``), level);
   }
+  assert.ok(read('skills', 'vzt-ship', 'SKILL.md').includes('--baseline'));
 });
 
 test('worker agents enforce the collision boundary', () => {

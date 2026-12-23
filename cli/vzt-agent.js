@@ -98,6 +98,7 @@ function parseArgs(argv) {
     else if (a === '--max-concurrent') args.maxConcurrent = argv[++i];
     else if (a === '--check') args.check = true;
     else if (a === '--resume') args.resume = true;
+    else if (a === '--baseline') args.baseline = true;
     else if (a === '--only') args.only = argv[++i];
     // This list is a WHITELIST: anything not named here lands in `_` as a
     // positional and is silently ignored. A flag added to the help text but not
@@ -1002,7 +1003,180 @@ function shipCheck(args) {
   console.log(`✅ SPEC valid — ${units} units, ${files} files, scopes pairwise disjoint, every unit has an oracle.`);
   console.log(`   external: ${conns.size ? `${conns.size} declared connection(s) — ${[...conns].join(', ')}` : 'none declared (repo-local run)'}`);
   console.log(`   slug: ${spec.slug}`);
-  console.log(`   next: vzt-agent ship-start ${specPath}`);
+  if (args.baseline) return shipBaseline(spec, specPath, args);
+  console.log(`   next: vzt-agent ship-check ${specPath} --baseline   (prove each check can fail), then ship-start`);
+}
+
+// ——— ship-check --baseline: a check that cannot fail proves nothing ——————————
+//
+// Structure is not evidence. A unit has passed on an untouched worktree because
+// its check (`go test -run X`, a grep that already matched) was green before any
+// work. So run every machineCheck, verbatim, on the base commit and require red.
+//
+// Three outcomes, never two. A missing tool or a timeout also exits non-zero, and
+// calling that "red" would certify a check that will fail forever.
+
+const BASELINE_FILE = 'BASELINE.json';
+const BASELINE_TIMEOUT_MS = 10 * 60 * 1000;
+const MISSING_RE = /command not found|No such file or directory|Cannot find (?:module|package)|No module named|can't open file|file or directory not found|sh: (?:line )?\d+: .+: not found/i;
+
+const specHash = (specPath) => createHash('sha256').update(fs.readFileSync(specPath)).digest('hex');
+const baselinePathFor = (specPath) => path.join(path.dirname(ledgerPathFor(specPath)), BASELINE_FILE);
+const gitOut = (dir, ...a) => execFileSync('git', ['-C', dir, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+
+/** Run one check verbatim. Output goes to a file, not a pipe: a grandchild that
+ *  outlives a timeout would otherwise hold the pipe open and hang this process. */
+function runBaselineCheck(check, cwd, timeoutMs) {
+  const log = path.join(os.tmpdir(), `vzt-baseline-${process.pid}.log`);
+  const fd = fs.openSync(log, 'w', 0o600);
+  try {
+    const r = spawnSync('sh', ['-c', check], { cwd, stdio: ['ignore', fd, fd], timeout: timeoutMs, killSignal: 'SIGKILL', detached: true });
+    const timedOut = Boolean(r.error && r.error.code === 'ETIMEDOUT');
+    if (timedOut && r.pid) { try { process.kill(-r.pid, 'SIGKILL'); } catch { /* group already gone */ } }
+    return { code: r.status, signal: r.signal, timedOut, output: fs.readFileSync(log, 'utf8').trim().slice(-2000) };
+  } finally {
+    fs.closeSync(fd);
+    fs.rmSync(log, { force: true });
+  }
+}
+
+const reportsMissing = (r) => r.code === 127 || MISSING_RE.test(r.output);
+
+/** Run `fn` in a fresh prepared checkout of the base; null when its setup failed.
+ *  Fresh per run: resetting one shared tree keeps ignored files, so one check's
+ *  build output could decide the next one's result. */
+function inBaseTree(spec, baseSha, fn) {
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `vzt-baseline-${spec.slug}-`)));
+  try {
+    gitOut(spec.root, 'worktree', 'add', '--detach', tmp, baseSha);
+    linkDependencyDirs(spec.root, tmp);
+    // Setup comes from the commit under test, not the live checkout, or an
+    // uncommitted orca.yaml could decide the result.
+    return runRepoSetup(tmp, tmp) ? fn(tmp) : null;
+  } finally {
+    try { execFileSync('git', ['-C', spec.root, 'worktree', 'remove', '--force', tmp], { stdio: 'ignore' }); } catch { /* best effort */ }
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+/** Create the unit's absent files, empty. -> how many were created. A folder scope
+ *  (`src/api/`) or a pattern names no file, so it cannot excuse a missing one.
+ *  Never through a symlink: `node_modules` links into the user's real checkout. */
+function placePlannedFiles(spec, u, tmp) {
+  const isLink = (p) => fs.lstatSync(p, { throwIfNoEntry: false })?.isSymbolicLink();
+  let made = 0;
+  for (const f of [spec.barrier, u].filter(Boolean).flatMap((x) => x.filesInScope || [])) {
+    const full = path.resolve(tmp, f);
+    if (/[/\\]$|[*?]/.test(f) || !full.startsWith(tmp + path.sep)) continue;
+    const parts = path.relative(tmp, full).split(path.sep);
+    if (parts.some((_, i) => isLink(path.join(tmp, ...parts.slice(0, i + 1))))) continue;
+    try {
+      fs.mkdirSync(path.dirname(full), { recursive: true });
+      // Executable, or a script run as ./new.sh fails on permissions, not on the lookup.
+      fs.writeFileSync(full, '', { flag: 'wx', mode: 0o755 });
+      made += 1;
+    } catch (e) { if (!['EEXIST', 'ENOTDIR'].includes(e.code)) throw e; }
+  }
+  return made;
+}
+
+/** red | green | inconclusive for one unit's check on the untouched base.
+ *  Red means the check JUDGED the code and said no: exit 1, or the unit's declared
+ *  `baselineExit`. Other codes are usually the tool failing (grep exits 2 on a bad
+ *  pattern), and would certify a check that fails forever.
+ *
+ *  A check that could not find something is red only if writing the unit's files
+ *  cures that. Do not guess it from names: `./check.sh` is not `scripts/check.sh`.
+ *  Put empty files where the unit will write, run the check again, and let the
+ *  real shell, node or python say whether the lookup now succeeds. */
+function judgeBaseline(spec, u, baseSha, timeoutMs) {
+  const inconclusive = (why, r) => ({ state: 'inconclusive', why, code: r ? r.code : null, output: r ? r.output : '' });
+  const noSetup = () => inconclusive('the setup hook in orca.yaml failed, so the check was not run');
+  const r = inBaseTree(spec, baseSha, (tmp) => runBaselineCheck(u.machineCheck, tmp, timeoutMs));
+  if (!r) return noSetup();
+  if (r.timedOut) return inconclusive('timed out', r);
+  if (r.code === 0) return { state: 'green', why: 'passes before any work is done', code: 0 };
+  if (r.code === null) return inconclusive(`killed by ${r.signal}`, r);
+  const want = u.baselineExit || 1;
+  const wrongExit = (x) => inconclusive(`exit ${x.code}, not ${want}: the tool may have failed instead of the check. If this is how it reports a failure, set "baselineExit": ${x.code}`, x);
+  if (reportsMissing(r)) {
+    let made = 0;
+    const again = inBaseTree(spec, baseSha, (tmp) => {
+      made = placePlannedFiles(spec, u, tmp);
+      return made ? runBaselineCheck(u.machineCheck, tmp, timeoutMs) : r;
+    });
+    if (!again) return noSetup();
+    if (!made || again.timedOut || again.code === null || reportsMissing(again)) {
+      return inconclusive(`exit ${r.code}: a tool, module or file is missing, and this unit's files do not supply it`, made ? again : r);
+    }
+    // The lookup works now, but the tool can still be the thing that fails.
+    if (again.code !== 0 && again.code !== want) return wrongExit(again);
+    return { state: 'red', why: 'needs a file this unit has not written yet', code: r.code };
+  }
+  if (r.code === want) return { state: 'red', why: `exit ${r.code}`, code: r.code };
+  return wrongExit(r);
+}
+
+function shipBaseline(spec, specPath, args) {
+  const timeoutMs = args.timeoutMs ? Number(args.timeoutMs) : BASELINE_TIMEOUT_MS;
+  let baseSha;
+  try { baseSha = gitOut(spec.root, 'rev-parse', '--verify', `${spec.baseRef || 'HEAD'}^{commit}`); } catch {
+    console.error(`❌ baseline: cannot resolve ${spec.baseRef || 'HEAD'} in ${spec.root}`);
+    process.exit(1);
+  }
+  const results = [];
+  console.log(`\n## baseline — every check on ${baseSha.slice(0, 12)}, before any work`);
+  for (const u of [spec.barrier, ...spec.units].filter(Boolean)) {
+    if (depsOf(u).length) {
+      results.push({ unit: u.id, state: 'not-provable', why: `depends on ${depsOf(u).join(', ')}` });
+      console.log(`  ${u.id} … not provable at base (depends on ${depsOf(u).join(', ')})`);
+      continue;
+    }
+    const { output, ...judged } = judgeBaseline(spec, u, baseSha, timeoutMs);
+    const v = { unit: u.id, ...judged };
+    if (u.baselineGreen) v.baselineGreen = u.baselineGreen;
+    results.push(v);
+    const tag = v.state === 'green' && u.baselineGreen ? `green, as declared: ${u.baselineGreen}`
+      : v.state === 'red' && u.baselineGreen ? `RED ❌ but baselineGreen says it passes here (${v.why})`
+        : { red: `red ✅ (${v.why})`, green: `ALREADY GREEN ❌ (${v.why})`, inconclusive: `INCONCLUSIVE ⚠️  (${v.why})` }[v.state];
+    console.log(`  ${u.id} … ${tag}`);
+    if (output) console.log(output.split('\n').slice(-4).map((l) => `      ${l}`).join('\n'));
+  }
+  const file = baselinePathFor(specPath);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ specHash: specHash(specPath), baseSha, at: new Date().toISOString(), results }, null, 2) + '\n');
+  const bad = baselineProblems(results);
+  if (bad.length) {
+    console.error(`\n❌ baseline: ${bad.join('; ')}.`);
+    console.error('   Already green: write a check that fails today, or add "baselineGreen": "<why>" to the unit (e.g. a refactor that pins behaviour).');
+    console.error('   Red despite baselineGreen: the behaviour it should pin is not there today. Fix the check or drop the claim.');
+    console.error('   Inconclusive: the check never judged the code. Fix the environment or the command.');
+    process.exit(1);
+  }
+  console.log(`\n✅ baseline recorded: ${file}`);
+}
+
+function baselineProblems(results) {
+  const ids = (f) => results.filter(f).map((r) => r.unit).join(', ');
+  const green = ids((r) => r.state === 'green' && !r.baselineGreen);
+  const unsure = ids((r) => r.state === 'inconclusive');
+  const wrong = ids((r) => r.state === 'red' && r.baselineGreen);
+  return [green && `already green: ${green}`, wrong && `red despite baselineGreen: ${wrong}`, unsure && `inconclusive: ${unsure}`].filter(Boolean);
+}
+
+/** Why the recorded baseline does not cover this run, or null. ship-watch only
+ *  WARNS on it for now. A base that moved by `.vzt/` files alone still counts:
+ *  committing the spec itself moves HEAD. */
+function baselineWarning(spec, specPath) {
+  let rec;
+  try { rec = JSON.parse(fs.readFileSync(baselinePathFor(specPath), 'utf8')); } catch { return 'no baseline: nobody has shown these checks can fail'; }
+  if (rec.specHash !== specHash(specPath)) return 'the spec changed since its baseline ran';
+  try {
+    const now = gitOut(spec.root, 'rev-parse', `${spec.baseRef || 'HEAD'}^{commit}`);
+    if (now !== rec.baseSha) gitOut(spec.root, 'diff', '--quiet', rec.baseSha, now, '--', '.', ':(exclude).vzt');
+  } catch { return 'the base commit moved since the baseline ran'; }
+  const bad = baselineProblems(rec.results || []);
+  return bad.length ? `baseline not proven (${bad.join('; ')})` : null;
 }
 
 function shipStart(args) {
@@ -2627,6 +2801,7 @@ function linkDependencyDirs(root, tmp) {
  * `live doctor` check failed ("pipeline state NOT initialized") on
  * terminal-layout-0 even though both units passed (2026-10-14). Never throws:
  * a failed hook is reported and the gate then shows what is missing.
+ * Returns false only when a hook ran and failed.
  */
 function runRepoSetup(root, tmp) {
   let cmd = null;
@@ -2634,12 +2809,13 @@ function runRepoSetup(root, tmp) {
     const yaml = fs.readFileSync(path.join(root, 'orca.yaml'), 'utf8');
     const m = yaml.match(/^setup:\s*\n(?:[ \t]+#.*\n)*[ \t]+command:\s*(.+)$/m);
     if (m) cmd = m[1].trim().replace(/^(['"])(.*)\1$/, '$2');
-  } catch { return; } // no orca.yaml — nothing to run
-  if (!cmd) return;
+  } catch { return true; } // no orca.yaml — nothing to run
+  if (!cmd) return true;
   const r = spawnSync('bash', ['-c', cmd], { cwd: tmp, encoding: 'utf8', timeout: 180000 });
   if (r.status !== 0) {
-    console.log(`\n    integration setup hook failed (${cmd}): ${`${r.stderr || r.error || ''}`.trim().split('\n').slice(-2).join(' / ')}`);
+    console.log(`\n    setup hook failed (${cmd}): ${`${r.stderr || r.error || ''}`.trim().split('\n').slice(-2).join(' / ')}`);
   }
+  return r.status === 0;
 }
 
 function runIntegrationGate(spec, be, units) {
@@ -2784,6 +2960,8 @@ function shipWatch(args) {
     console.error(`❌ refusing to dispatch: ${orderErr}`);
     process.exit(1);
   }
+  const unproven = baselineWarning(spec, specPath);
+  if (unproven) console.warn(`⚠️  ${unproven}. Run \`vzt-agent ship-check ${specPath} --baseline\`.`);
   const be = getBackend(args);
   // Held for the whole run; released on every exit path below, including the
   // barrier abort. A `caffeinate -w <our pid>` also dies with us if we crash.
@@ -3085,6 +3263,7 @@ Usage:
                                           git worktree for a new agent workspace
 
 Long-horizon runs (/vzt-ship):
+  vzt-agent ship-check <SPEC.md> --baseline  also run every check on the base commit: each must FAIL there
   vzt-agent ship-check <SPEC.md>          gate the spec — disjoint scopes, an oracle per unit,
                                           declared connections (.vzt/connections.json)
   vzt-agent ship-start <SPEC.md>          open the run ledger
