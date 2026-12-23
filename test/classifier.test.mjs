@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
-import { classify, suggestEffort, directive, TIERS, installedTemplate } from '../hooks/vzt-route-classifier.mjs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { classify, suggestEffort, directive, TIERS } from '../hooks/vzt-route-classifier.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -590,12 +590,15 @@ test('doctrine names shipped files by a path that RESOLVES from the agent cwd', 
 
 // The resolver is the whole fix for the runtime surfaces; if it silently
 // returns a non-existent path we are back to shipping a lie, just a longer one.
-test('installedTemplate() returns a real absolute path, or null — never a guess', () => {
+test('installedTemplate() returns a real absolute path, or null — never a guess', async () => {
+  // In the layout install() writes, never this machine's own ~/.claude: that copy
+  // lags the repo, so a newly added template would fail until it was installed.
+  const claude = path.join(fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'vzt-tpl-'))), '.claude');
+  fs.cpSync(path.join(REPO_ROOT, 'hooks'), path.join(claude, 'hooks', 'vzt-router'), { recursive: true });
+  fs.cpSync(path.join(REPO_ROOT, 'templates'), path.join(claude, 'templates'), { recursive: true });
+  const { installedTemplate } = await import(pathToFileURL(path.join(claude, 'hooks', 'vzt-router', 'vzt-route-classifier.mjs')).href);
   for (const name of fs.readdirSync(path.join(REPO_ROOT, 'templates')).filter((f) => f.endsWith('.md'))) {
-    const resolved = installedTemplate(name);
-    assert.ok(resolved !== null, `installedTemplate(${name}) returned null while the template is right there in the repo`);
-    assert.ok(path.isAbsolute(resolved), `installedTemplate(${name}) returned "${resolved}", which is not absolute`);
-    assert.ok(fs.existsSync(resolved), `installedTemplate(${name}) returned "${resolved}", which does not exist`);
+    assert.equal(installedTemplate(name), path.join(claude, 'templates', name));
   }
   assert.equal(installedTemplate('no-such-template.md'), null, 'a missing template must be null, not a path that lies');
 });
@@ -640,6 +643,22 @@ test('vzt-diagnose ships and encodes the fan-out limits', () => {
   const route = fs.readFileSync(path.join(REPO_ROOT, 'skills', 'vzt-route', 'SKILL.md'), 'utf8');
   assert.ok(route.includes('never for CORRECTNESS'), 'vzt-route missing the fan-out purpose rule');
   assert.ok(route.includes('Rejected — do not re-propose'), 'vzt-route missing the recorded worktree/judge rejection');
+});
+
+test('vzt-verify and vzt-correct ship with their hard rules and the MIT notice', () => {
+  const read = (...p) => fs.readFileSync(path.join(REPO_ROOT, ...p), 'utf8');
+  for (const phrase of ['Run it once, or it does not count', 'Local only', '`use` step', 'never edit the map to hide it']) {
+    assert.ok(read('skills', 'vzt-verify', 'SKILL.md').includes(phrase), `vzt-verify missing "${phrase}"`);
+  }
+  for (const phrase of ['counts once it has happened twice', 'learn verify', 'exit 1 = the bug is present', 'Never weaken a check']) {
+    assert.ok(read('skills', 'vzt-correct', 'SKILL.md').includes(phrase), `vzt-correct missing "${phrase}"`);
+  }
+  assert.ok(/Copyright \(c\) 2026 Lauren Tan/.test(read('THIRD_PARTY_NOTICES.md')));
+  assert.ok(read('package.json').includes('THIRD_PARTY_NOTICES.md'), 'the notice must be in the published package');
+  for (const level of ['said', 'cited', 'traced', 'ran', 'seen']) {
+    assert.ok(read('skills', 'vzt-fable-mode', 'SKILL.md').includes(`\`${level}\``) && read('templates', 'worker-contract.md').includes(`\`${level}\``), level);
+  }
+  assert.ok(read('skills', 'vzt-ship', 'SKILL.md').includes('--baseline'));
 });
 
 test('worker agents enforce the collision boundary', () => {

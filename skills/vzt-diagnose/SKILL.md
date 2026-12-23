@@ -34,6 +34,14 @@ This skill inverts it. Enumerate the candidate causes **once**, then test them
    Fable turn that starts with four things already ruled out is worth several
    that start cold.
 
+**Commit the failing repro before the fix.** Once a cause is CONFIRMED, turn its probe
+into a test, watch it fail, and commit it by itself. Then the fix's diff shows red
+turning green, and nobody has to take the diagnosis on trust.
+
+**Two failed fixes on one assumption means the assumption is the next hypothesis.**
+Before a third fix, write down what both failures took for granted and probe that
+("the request reaches this handler", "this file is the one that is loaded").
+
 ## Why this needs no worktree
 
 The agents are **read-only**. `FILES_IN_SCOPE` is empty, so the

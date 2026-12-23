@@ -138,6 +138,12 @@ start fresh), these switch the *current turn's* model in place:
   return CONFIRMED/REFUTED with the output pasted. Run it *before* escalating
   to `/vzt-fix` — cheap parallel evidence first, frontier reasoning only once
   it is earned. (No model pin — the probes run on Haiku/Sonnet.)
+- `/vzt-verify [create|refresh]` — give a repo its own `verify-<app>` skill:
+  launch the real app, drive a feature as a user would, capture proof. It must
+  run once end to end before it counts, and it feeds `prove`'s `use` steps.
+- `/vzt-correct [the mistake]` — take a mistake that happened twice and make it
+  impossible, at the strongest level that works (design, types, lint, test,
+  docs last), with a check shown failing on the old code.
 - `/vzt-ship <the system to build>` — **spec-first long-horizon execution**:
   writes a SPEC to disk before any code, gates it with a command, then drives
   it as supervised background workers. See
@@ -676,6 +682,24 @@ a vibe.
 - [CLAUDE.md snippet for manual installs](templates/CLAUDE-snippet.md)
 
 ## Release notes
+
+### 1.21.0 — checks that can fail, one worker contract, a quieter router
+
+- **`vzt-agent ship-check <SPEC> --baseline`** runs every `machineCheck`, verbatim, on
+  the base commit before any work. Each must fail there. A check that already passes
+  is an error unless the unit says why in `baselineGreen`. A timeout or missing tool is
+  reported as inconclusive, never as a pass. Units with `dependsOn` are listed as not
+  provable at base. `ship-watch` warns when the record is missing or stale; it does not
+  refuse yet.
+- **`baseRef`** in a SPEC sets the commit that unit worktrees branch from.
+- **`templates/worker-contract.md`**: one short contract every worker prompt points to.
+- **New skills:** `/vzt-verify` and `/vzt-correct`. `/vzt-fable-mode` gains the evidence
+  levels and "attack the premise"; `/vzt-diagnose` commits the failing repro first.
+  Adapted in part from Pstack (MIT); see `THIRD_PARTY_NOTICES.md`.
+- **Router:** pasted text is really stripped now (the closing tag carries an id, so it
+  never was), Orca mail prompts are not routed, and a prompt with no signal prints
+  nothing. Every decision is still logged.
+- **Models:** Fable 5.2, Opus 5.6, Sonnet 5.6, with prices from the official docs.
 
 ### 1.20.0 — Claude Code 2.1.290–2.1.299, and installs that keep themselves current
 

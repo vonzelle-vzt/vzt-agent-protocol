@@ -28,6 +28,19 @@ What you remember from training or from an earlier session is a hypothesis,
 not evidence: partial recognition does not mean current knowledge, and a
 prompt implying a file exists does not mean one does. Verify, then reason.
 
+**Name how you know each thing.** Weakest to strongest:
+
+| Level | Means |
+|---|---|
+| `said` | someone, or some document, told you |
+| `cited` | you read the exact line |
+| `traced` | you followed the code path end to end |
+| `ran` | you executed it and have the output |
+| `seen` | you watched it work in the real app |
+
+A claim that matters needs `traced` or better, and "done" needs `ran`. When the change
+is something a user sees, it needs `seen`.
+
 ## Gate 3 — Attack your own approach
 
 Before executing, try once to break your plan: what input, state, or ordering
@@ -36,6 +49,11 @@ cause? Name the evidence that would refute your approach and go check it. If
 the attack lands, fix the plan now — it is exponentially cheaper than fixing
 the shipped version. Name the load-bearing seam — the one place where a mistake
 cascades — and give it double scrutiny.
+
+**Attack the premise after two failed fixes.** If two fixes failed and both rested on
+the same assumption, do not write a third. Name the assumption, run one command that
+could prove it false, and only then continue. A third fix on an untested premise is
+the same guess again.
 
 ## Gate 4 — Verify before declaring done
 
