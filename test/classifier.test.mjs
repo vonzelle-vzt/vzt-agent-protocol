@@ -835,6 +835,11 @@ test('stripPasted: the closing tag the harness really writes carries the id', ()
   assert.equal(shouldSkipPrompt(paste), true);
   assert.equal(stripPasted('look at this <pasted_content id="2">never closed'), 'look at this');
 });
+test('shouldSkipPrompt: a harness marker inside a paste does not hide the typed request', () => {
+  const p = 'Design a settings page for this log <pasted_content id="1">x <task-notification>done</task-notification></pasted_content id="1">';
+  assert.equal(shouldSkipPrompt(p), false);
+});
+
 test('shouldSkipPrompt: an Orca mail wake-up is not a task, a prompt about one is', () => {
   for (const n of ['1 orchestration message', '12 orchestration messages']) {
     assert.equal(shouldSkipPrompt(`You have ${n}. Run \`orca orchestration check --terminal term_eb06\`.`), true, n);

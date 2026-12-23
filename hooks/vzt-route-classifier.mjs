@@ -827,8 +827,8 @@ const ORCA_MAIL_RE = /^You have \d+ orchestration messages?\. Run `orca orchestr
 
 export function shouldSkipPrompt(prompt) {
   const p = String(prompt || '').trim();
-  if (p.startsWith('[SYSTEM NOTIFICATION') || p.includes('<task-notification>') || ORCA_MAIL_RE.test(p)) return true;
-  const typed = stripPasted(p);
+  const typed = stripPasted(p); // first: a paste may quote any of the markers below
+  if (typed.startsWith('[SYSTEM NOTIFICATION') || typed.includes('<task-notification>') || ORCA_MAIL_RE.test(typed)) return true;
   return !typed || typed.startsWith('~') || typed.startsWith('/') || typed.startsWith('#') || typed.split(/\s+/).length < 4;
 }
 

@@ -74,6 +74,55 @@ test('a missing file is red only when the unit is going to write it', () => {
   assert.deepEqual(s.record().results.map((x) => x.state), ['red', 'inconclusive']);
 });
 
+test('only exit 1, or the declared baselineExit, is a red verdict', () => {
+  const s = scaffold([{ machineCheck: 'grep -E "[" app.txt' }, { machineCheck: 'exit 101', baselineExit: 101 }]);
+  const r = s.run('--baseline');
+  assert.equal(r.code, 1, 'an invalid pattern judges nothing');
+  assert.match(r.out, /inconclusive: u1/); assert.match(r.out, /"baselineExit": 2/);
+  assert.deepEqual(s.record().results.map((x) => x.state), ['inconclusive', 'red']);
+  for (const bad of [0, 126, '2']) assert.ok(validateSpec({ ...s.spec, units: [{ ...s.spec.units[0], baselineExit: bad }, s.spec.units[1]] }).some((e) => /baselineExit/.test(e)), String(bad));
+});
+
+test('an absent scoped file in the arguments does not excuse a missing tool', () => {
+  const s = scaffold([
+    { machineCheck: 'never-installed-review-helper f1.txt' },
+    { machineCheck: `node -e "require('./src/new')"`, filesInScope: ['src/new.js'] },
+    { machineCheck: `node -e "require('left-pad-xyz')" f3.txt` },
+    { machineCheck: 'python3 -c "import pkg.newmod"', filesInScope: ['pkg/__init__.py', 'pkg/newmod.py'] },
+  ]);
+  s.run('--baseline');
+  assert.deepEqual(s.record().results.map((x) => x.state), ['inconclusive', 'red', 'inconclusive', 'red']);
+});
+
+test('ignored build output from one check never reaches the next', () => {
+  const s = scaffold([{ machineCheck: 'touch generated.txt; exit 1' }, { machineCheck: 'test -f generated.txt' }]);
+  fs.writeFileSync(path.join(s.repo, '.gitignore'), 'generated.txt\n');
+  git(s.repo, 'add', '.gitignore'); git(s.repo, 'commit', '-qm', 'ignore');
+  const r = s.run('--baseline');
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(s.record().results.map((x) => x.state), ['red', 'red']);
+});
+
+test('setup comes from the base commit, and a failed setup judges nothing', () => {
+  const s = scaffold([{ machineCheck: 'test -e setup-ready' }, RED]);
+  const yaml = (cmd) => fs.writeFileSync(path.join(s.repo, 'orca.yaml'), `setup:\n  command: ${cmd}\n`);
+  const states = () => { s.run('--baseline'); return s.record().results.map((x) => x.state); };
+  yaml('touch setup-ready');
+  assert.deepEqual(states(), ['red', 'red'], 'an uncommitted orca.yaml is not part of the base');
+  git(s.repo, 'add', 'orca.yaml'); git(s.repo, 'commit', '-qm', 'setup');
+  assert.deepEqual(states(), ['green', 'red']);
+  yaml('exit 19');
+  git(s.repo, 'commit', '-qm', 'broken setup', '--', 'orca.yaml');
+  assert.deepEqual(states(), ['inconclusive', 'inconclusive']);
+});
+
+test('baselineGreen on a check that is red fails the baseline', () => {
+  const s = scaffold([{ ...RED, baselineGreen: 'pins behaviour' }, RED]);
+  const r = s.run('--baseline');
+  assert.equal(r.code, 1);
+  assert.match(r.out, /red despite baselineGreen: u1/);
+});
+
 test('dependent units are reported, not run; one check cannot leak into the next', () => {
   const s = scaffold([
     { machineCheck: 'echo new > app.txt; touch leak.txt; exit 1' },
