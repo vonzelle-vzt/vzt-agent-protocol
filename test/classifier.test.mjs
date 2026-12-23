@@ -828,6 +828,12 @@ test('shouldSkipPrompt: normal and existing bypass rules', () => {
   }
 });
 
+test('stripPasted: a paste inside a paste ends at its own closing tag', () => {
+  const inner = '<pasted_content id="091e">\nold log\n</pasted_content id="091e">';
+  const outer = `<pasted_content id="ab12">\nold chat ${inner}\ndesign the whole system\n</pasted_content id="ab12">`;
+  assert.equal(stripPasted(`${outer}\nrename this variable to userId please`), 'rename this variable to userId please');
+});
+
 test('stripPasted: the closing tag the harness really writes carries the id', () => {
   const paste = '<pasted_content id="091e">\n' + 'design the architecture of the whole system '.repeat(50) + '\n</pasted_content id="091e">';
   assert.equal(stripPasted(`${paste}\nrename this variable to userId please`), 'rename this variable to userId please');

@@ -819,7 +819,7 @@ export function activeShipBlock(cwd) {
 // The harness closes a paste WITH its id (`</pasted_content id="091e">`), so the
 // closing tag must accept attributes; a paste with no closing tag runs to the end.
 export function stripPasted(prompt) {
-  return String(prompt || '').replace(/<pasted_content\b[^>]*>[\s\S]*?(?:<\/pasted_content\b[^>]*>|$)/g, ' ').trim();
+  return String(prompt || '').replace(/<pasted_content\b([^>]*)>(?:[\s\S]*?<\/pasted_content\1>|[\s\S]*?<\/pasted_content\b[^>]*>|[\s\S]*)/g, ' ').trim();
 }
 
 // Orca wakes a pane by typing this line into it. It is agent mail, not a task.
