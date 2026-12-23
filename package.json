@@ -1,8 +1,8 @@
 {
   "$schema": "https://json.schemastore.org/package.json",
   "name": "vzt-agent-protocol",
-  "version": "1.20.0",
-  "description": "VZT Agent Protocol - Automatic model routing between Claude Fable 5.1, Opus 5.5, Sonnet 5.5, and Haiku 5.5 for Claude Code. Right model, right task, zero manual switching.",
+  "version": "1.21.0",
+  "description": "VZT Agent Protocol - Automatic model routing between Claude Fable 5.2, Opus 5.6, Sonnet 5.6, and Haiku 5.5 for Claude Code. Right model, right task, zero manual switching.",
   "keywords": [
     "claude-code",
     "model-routing",
@@ -39,7 +39,8 @@
     "vscode-paste-image/",
     "AGENTS.md",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md"
   ],
   "scripts": {
     "install:project": "node cli/vzt-agent.js install",

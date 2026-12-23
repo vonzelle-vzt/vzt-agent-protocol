@@ -86,6 +86,9 @@ unit with no oracle, an unknown agentType, a `dependsOn` cycle or unknown id, or
 `connectionsInScope` id absent from `.vzt/connections.json`. **Do not proceed on a red gate.**
 This is Gate 4 pointed at the plan itself.
 
+Every worker prompt points at `.claude/templates/worker-contract.md`. Point at it too when
+you dispatch a worker by hand.
+
 **Bring the spec to the user for approval before spending anything.** The spec is
 where their judgment is worth the most; every later gate is mechanical.
 

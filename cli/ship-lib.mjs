@@ -203,6 +203,8 @@ export function validateSpec(spec, opts = {}) {
     if (!spec.root.startsWith('/')) errs.push(`root must be an absolute path (got "${spec.root}")`);
     if (spec.root.includes('..')) errs.push('root must not contain ".."');
   }
+  if ('baseRef' in spec && (typeof spec.baseRef !== 'string' || !spec.baseRef.trim() || spec.baseRef.startsWith('-')))
+    errs.push('baseRef must name a branch, tag or commit');
   if (!Array.isArray(spec.units) || spec.units.length === 0) {
     errs.push('spec has no units — nothing to ship');
     return errs; // everything below assumes units exist

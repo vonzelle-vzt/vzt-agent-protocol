@@ -146,6 +146,8 @@ ${connectionsFor(u)}
 OPERATION:
 ${u.brief}
 
+WORKER CONTRACT: read .claude/templates/worker-contract.md (or ~/.claude/templates/worker-contract.md) first, and pass it to any agent you start.
+
 MACHINE_CHECK (chosen before you existed — run it, paste the output):
   cd ${ROOT} && ${u.machineCheck}
 EXPECT: ${u.expect}

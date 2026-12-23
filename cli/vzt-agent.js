@@ -2,7 +2,7 @@
 /**
  * vzt-agent — installer/CLI for the VZT Agent Protocol.
  *
- * Installs automatic model routing (Fable 5.1 / Opus 5.5 / Sonnet 5.5 / Haiku 5.5)
+ * Installs automatic model routing (Fable 5.2 / Opus 5.6 / Sonnet 5.6 / Haiku 5.5)
  * into a Claude Code project (.claude/) or globally (~/.claude/).
  *
  * Commands:
@@ -1245,6 +1245,7 @@ function unitPrompt(spec, u, extras = {}) {
     `This unit is DONE only when this command passes:  ${u.machineCheck}`,
     `Expected:  ${u.expect}`,
     '',
+    `Worker contract — read it before you start, and pass it to any agent you start: ${path.join(TEMPLATES_DIR, 'worker-contract.md')}`,
     'Work under VZT fable-mode discipline (scope → evidence → attack → verify → report).',
     'Do not edit, create, or delete any file outside FILES_IN_SCOPE. When finished, run the',
     'MACHINE_CHECK yourself and report its exact output.',
@@ -1493,7 +1494,7 @@ function orcaBackend(args) {
   // behind, without its own SPEC.md. A sha, not a branch name, so it cannot be
   // re-resolved against the remote.
   const baseSha = (spec) => {
-    try { return execFileSync('git', ['-C', spec.root, 'rev-parse', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return null; }
+    try { return execFileSync('git', ['-C', spec.root, 'rev-parse', spec.baseRef || 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return null; }
   };
   const createArgv = (spec, u) => {
     const base = baseSha(spec);
@@ -2069,7 +2070,7 @@ function vscodeBackend(/* args */) {
       return { path: wtPath, fresh: false }; // reuse from a prior run
     }
     try {
-      execFileSync('git', ['-C', spec.root, 'worktree', 'add', '-b', k, wtPath, 'HEAD'], { stdio: ['ignore', 'ignore', 'pipe'] });
+      execFileSync('git', ['-C', spec.root, 'worktree', 'add', '-b', k, wtPath, spec.baseRef || 'HEAD'], { stdio: ['ignore', 'ignore', 'pipe'] });
     } catch {
       // Branch already exists (re-dispatch) — attach it instead of recreating.
       execFileSync('git', ['-C', spec.root, 'worktree', 'add', wtPath, k], { stdio: ['ignore', 'ignore', 'pipe'] });
@@ -2385,12 +2386,16 @@ function auditBase(wt, spec, ref) {
       return out || null;
     } catch { return null; }
   };
-  const seed = tryGit(['log', '-1', '--format=%H', '--grep', '^vzt: seed ']);
-  if (seed) return seed;
   const rootHead = (() => {
-    try { return execFileSync('git', ['-C', spec.root, 'rev-parse', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return null; }
+    try { return execFileSync('git', ['-C', spec.root, 'rev-parse', spec.baseRef || 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return null; }
   })();
-  return (rootHead && tryGit(['merge-base', 'HEAD', rootHead])) || 'HEAD';
+  const mergeBase = rootHead && tryGit(['merge-base', 'HEAD', rootHead]);
+  // Only a seed commit made for THIS run counts. A base that already contains an
+  // earlier ship's merged seed commits would otherwise resolve to that old seed
+  // and attribute the whole earlier ship to this unit.
+  const seed = tryGit(['log', '-1', '--format=%H', '--grep', '^vzt: seed ', ...(mergeBase ? [`${mergeBase}..HEAD`] : [])]);
+  if (seed) return seed;
+  return mergeBase || 'HEAD';
 }
 
 /**
@@ -2649,7 +2654,7 @@ function runIntegrationGate(spec, be, units) {
   };
 
   try {
-    execFileSync('git', ['-C', spec.root, 'worktree', 'add', '--detach', tmp, 'HEAD'], { stdio: ['ignore', 'ignore', 'pipe'] });
+    execFileSync('git', ['-C', spec.root, 'worktree', 'add', '--detach', tmp, spec.baseRef || 'HEAD'], { stdio: ['ignore', 'ignore', 'pipe'] });
   } catch (e) {
     console.log('SKIPPED ⚠️');
     console.log(`    could not create an integration worktree: ${e.message.trim().split('\n')[0]}`);
