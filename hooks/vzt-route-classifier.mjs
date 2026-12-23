@@ -816,10 +816,33 @@ export function activeShipBlock(cwd) {
 // Harness-injected background notifications arrive as UserPromptSubmit but are
 // not user input; routing them pollutes stats and injects bogus advice.
 //
-// The harness closes a paste WITH its id (`</pasted_content id="091e">`), so the
-// closing tag must accept attributes; a paste with no closing tag runs to the end.
+// A pasted transcript can hold pastes of its own, so nesting is tracked. The harness
+// closes a paste WITH its id (`</pasted_content id="091e">`), which also ends anything
+// left open inside it; a plain close ends the innermost one; an id that is not open is
+// just pasted text. A paste that never closes runs to the end.
 export function stripPasted(prompt) {
-  return String(prompt || '').replace(/<pasted_content\b[^>]*>[\s\S]*?(?:<\/pasted_content\b[^>]*>|$)/g, ' ').trim();
+  const text = String(prompt || '');
+  const typed = [];
+  const opened = [];
+  const held = new Map(); // how many open pastes have each id
+  let pos = 0;
+  for (const tag of text.matchAll(/<(\/?)pasted_content\b([^<>]*)>/g)) {
+    const id = tag[2].match(/(?:^|\s)id\s*=\s*["']?([^\s"']+)/)?.[1] || '';
+    if (!tag[1]) {
+      if (!opened.length) typed.push(text.slice(pos, tag.index));
+      opened.push(id);
+      held.set(id, (held.get(id) || 0) + 1);
+    } else if (opened.length && (!id || held.get(id))) {
+      let ended;
+      do {
+        ended = opened.pop();
+        held.set(ended, held.get(ended) - 1);
+      } while (id && ended !== id);
+      pos = tag.index + tag[0].length;
+    }
+  }
+  if (!opened.length) typed.push(text.slice(pos));
+  return typed.join(' ').trim();
 }
 
 // Orca wakes a pane by typing this line into it. It is agent mail, not a task.

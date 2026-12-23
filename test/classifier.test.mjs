@@ -828,6 +828,30 @@ test('shouldSkipPrompt: normal and existing bypass rules', () => {
   }
 });
 
+test('stripPasted: a paste inside a paste ends at its own closing tag', () => {
+  const inner = '<pasted_content id="091e">\nold log\n</pasted_content id="091e">';
+  const outer = `<pasted_content id="ab12">\nold chat ${inner}\ndesign the whole system\n</pasted_content id="ab12">`;
+  assert.equal(stripPasted(`${outer}\nrename this variable to userId please`), 'rename this variable to userId please');
+});
+
+test('stripPasted: mixed closing tags keep typed words and drop pasted ones', () => {
+  const inner = '<pasted_content id="in">ok</pasted_content id="in">';
+  assert.equal(stripPasted(`<pasted_content id="out">${inner}pasted</pasted_content> typed`), 'typed');
+  assert.equal(stripPasted(`typed <pasted_content id="out">${inner}pasted`), 'typed');
+  assert.equal(stripPasted('<pasted_content id="out"><pasted_content id="x">pasted</pasted_content id="out"> typed'), 'typed');
+  assert.equal(stripPasted('<pasted_content id="1" lines="9">a</pasted_content id="1"> typed'), 'typed');
+  assert.equal(stripPasted('<pasted_content id="1">a</pasted_content> typed <pasted_content id="1">b</pasted_content id="1">'), 'typed');
+});
+
+test('stripPasted: many pastes do not rescan the rest of the prompt', () => {
+  const many = Array.from({ length: 1000 }, (_, i) => `<pasted_content id="${i}">${'x'.repeat(1000)}</pasted_content>`).join('');
+  const began = Date.now();
+  assert.equal(stripPasted(`${many}typed`), 'typed');
+  const deep = Array.from({ length: 20000 }, (_, i) => `<pasted_content id="${i}">`).join('') + '</pasted_content id="zz">'.repeat(20000);
+  assert.equal(stripPasted(`${deep}</pasted_content id="0"> typed`), 'typed');
+  assert.ok(Date.now() - began < 5000);
+});
+
 test('stripPasted: the closing tag the harness really writes carries the id', () => {
   const paste = '<pasted_content id="091e">\n' + 'design the architecture of the whole system '.repeat(50) + '\n</pasted_content id="091e">';
   assert.equal(stripPasted(`${paste}\nrename this variable to userId please`), 'rename this variable to userId please');
