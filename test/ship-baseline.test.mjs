@@ -206,3 +206,14 @@ test('planned files are never written through a link into the real checkout', ()
   assert.deepEqual(fs.readdirSync(path.join(s.repo, 'node_modules', 'dep')), [], 'the real dependency folder is untouched');
   assert.deepEqual(fs.readdirSync(outside), []);
 });
+
+test('a missing-file error is found however much output follows it', () => {
+  const noise = "; printf 'cleanup %.0s' $(seq 1 600); exit 1";
+  const s = scaffold([
+    { machineCheck: `cat fixture.txt${noise}` },
+    { machineCheck: `cat new.txt && cat fixture.txt${noise}`, filesInScope: ['new.txt'] },
+    { machineCheck: `cat own.txt${noise}`, filesInScope: ['own.txt'] },
+  ]);
+  s.run('--baseline');
+  assert.deepEqual(s.record().results.map((x) => x.state), ['inconclusive', 'inconclusive', 'red']);
+});

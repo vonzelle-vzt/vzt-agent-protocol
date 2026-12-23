@@ -1033,14 +1033,14 @@ function runBaselineCheck(check, cwd, timeoutMs) {
     const r = spawnSync('sh', ['-c', check], { cwd, stdio: ['ignore', fd, fd], timeout: timeoutMs, killSignal: 'SIGKILL', detached: true });
     const timedOut = Boolean(r.error && r.error.code === 'ETIMEDOUT');
     if (timedOut && r.pid) { try { process.kill(-r.pid, 'SIGKILL'); } catch { /* group already gone */ } }
-    return { code: r.status, signal: r.signal, timedOut, output: fs.readFileSync(log, 'utf8').trim().slice(-2000) };
+    const all = fs.readFileSync(log, 'utf8').trim();
+    // Judged on the whole log: cleanup noise can push the error out of the tail we report.
+    return { code: r.status, signal: r.signal, timedOut, missing: r.status === 127 || MISSING_RE.test(all), output: all.slice(-2000) };
   } finally {
     fs.closeSync(fd);
     fs.rmSync(log, { force: true });
   }
 }
-
-const reportsMissing = (r) => r.code === 127 || MISSING_RE.test(r.output);
 
 /** Run `fn` in a fresh prepared checkout of the base; null when its setup failed.
  *  Fresh per run: resetting one shared tree keeps ignored files, so one check's
@@ -1099,14 +1099,14 @@ function judgeBaseline(spec, u, baseSha, timeoutMs) {
   if (r.code === null) return inconclusive(`killed by ${r.signal}`, r);
   const want = u.baselineExit || 1;
   const wrongExit = (x) => inconclusive(`exit ${x.code}, not ${want}: the tool may have failed instead of the check. If this is how it reports a failure, set "baselineExit": ${x.code}`, x);
-  if (reportsMissing(r)) {
+  if (r.missing) {
     let made = 0;
     const again = inBaseTree(spec, baseSha, (tmp) => {
       made = placePlannedFiles(spec, u, tmp);
       return made ? runBaselineCheck(u.machineCheck, tmp, timeoutMs) : r;
     });
     if (!again) return noSetup();
-    if (!made || again.timedOut || again.code === null || reportsMissing(again)) {
+    if (!made || again.timedOut || again.code === null || again.missing) {
       return inconclusive(`exit ${r.code}: a tool, module or file is missing, and this unit's files do not supply it`, made ? again : r);
     }
     // The lookup works now, but the tool can still be the thing that fails.
