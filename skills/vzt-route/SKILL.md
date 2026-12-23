@@ -14,10 +14,10 @@ can do it well. This skill is the canonical decision procedure; the
 <!-- sync: TIERS in hooks/vzt-route-classifier.mjs — test/classifier.test.mjs asserts the Cost column matches -->
 | Tier | Model | Owns | Fleet agents | Cost | Intelligence | Taste |
 |------|-------|------|--------------|------|--------------|-------|
-| 4 | **Fable 5.1** | Planning with **no prior art**: novel/greenfield architecture, from-scratch design, one-way-door sharding/replication/consensus/multi-tenancy. Impossible bugs, root-cause, security analysis | `vzt-planner`, `vzt-oracle` | 100× | 10 | 10 |
-| 3+ | **Opus 5.5** @ `max` | **Routine planning** — architecture, tech specs, roadmaps, migration plans, PRD breakdown, approach selection (the `opus@max` rung) | `vzt-architect` | 40× | 9 | 9 |
-| 3 | **Opus 5.5** | Large refactors, migrations, dense algorithms, performance/concurrency surgery, load-bearing review, **authoring visual taste** | `vzt-heavy-builder`, `vzt-reviewer`, `vzt-art-director` | 40× | 9 | 9 |
-| 2 | **Sonnet 5.5** | Standard implementation, features, bug fixes, tests, endpoints, components — the default. **Applying visual taste** | `vzt-builder`, `vzt-stylist` | 20× | 8 | 8 |
+| 4 | **Fable 5.2** | Planning with **no prior art**: novel/greenfield architecture, from-scratch design, one-way-door sharding/replication/consensus/multi-tenancy. Impossible bugs, root-cause, security analysis | `vzt-planner`, `vzt-oracle` | 80× | 10 | 10 |
+| 3+ | **Opus 5.6** @ `max` | **Routine planning** — architecture, tech specs, roadmaps, migration plans, PRD breakdown, approach selection (the `opus@max` rung) | `vzt-architect` | 40× | 9 | 9 |
+| 3 | **Opus 5.6** | Large refactors, migrations, dense algorithms, performance/concurrency surgery, load-bearing review, **authoring visual taste** | `vzt-heavy-builder`, `vzt-reviewer`, `vzt-art-director` | 40× | 9 | 9 |
+| 2 | **Sonnet 5.6** | Standard implementation, features, bug fixes, tests, endpoints, components — the default. **Applying visual taste** | `vzt-builder`, `vzt-stylist` | 20× | 8 | 8 |
 | 1 | **Haiku 5.5** | Search/recon, summaries, renames, typos, formatting, version bumps, commit messages, file moves | `vzt-scout`, `vzt-mechanic` | 1× | 5 | 4 |
 
 ## Decision procedure
@@ -104,13 +104,13 @@ written down, applying it is execution rather than judgement — so it routes do
   place the classifier suggests `max`. (The older "never suggests max"
   invariant was retired when the rung was added.)
 - Start `xhigh` for coding/agentic work and `high` elsewhere, then sweep
-  **down** — Opus 5.5 is unusually strong at `low`/`medium`, so effort defaults
+  **down** — the API docs start Opus 5.6 at `medium`, so effort defaults
   carried over from earlier models over-spend. `xhigh` stays right for the
   heavy-builder's dense work.
-- API effort defaults differ by tier: Opus 5.5 and Haiku 5.5 default to `medium`, Sonnet 5.5 and Fable 5.1 to `high` (Sonnet 5.5 recalibrated its levels, so re-sweep rather than carry old settings over). Set effort explicitly rather than relying on the default.
+- API effort defaults differ by tier: Opus 5.6, Sonnet 5.6 and Haiku 5.5 default to `medium`, Fable 5.2 to `high`. Re-sweep rather than carry old settings over. Set effort explicitly rather than relying on the default.
 - **Per-subagent effort in the prompt (Claude Code ≥2.1.292).** A dispatch prompt can name the effort (and model) per subagent, and it overrides the session effort for that subagent — no custom frontmatter needed. Use it to split one wave: low-effort Haiku scouts sweep, one high-effort worker reasons over the result.
 - **Haiku 5.5 has a 1M context window.** Recon that used to be sampled can be ingested whole by one `vzt-scout`.
-- **Fast mode is GA on the Claude API for Opus 5.5** (`"speed": "fast"` per request): same model, up to ~2.5× output tokens/s, premium price — the API twin of `/fast`.
+- **Fast mode is not offered for Opus 5.6 on the Claude API** (checked 2026-12-23). It covers Fable 5.2 and the previous Opus: up to ~2.5× output tokens/s at 2× the token price. `/fast` on an Opus chair can therefore run an older Opus.
 
 ## Delegation vs. turn-switch
 
@@ -235,7 +235,7 @@ silently clobber each other and **neither reports a problem**.
 The frontier tier designs and verifies; cheap tiers execute. When Fable or
 Opus orchestrates a multi-step or dynamic workflow, worker steps default to
 Sonnet (Haiku if mechanical) — measured results on routine steps are equal at
-~2–100× lower cost (see the Cost column above). Workers report back after each
+~2–80× lower cost (see the Cost column above). Workers report back after each
 step; the orchestrator uses the reports to design the next step. Never promote
 a worker step to the orchestrator's own tier without a stated reason.
 

@@ -419,12 +419,16 @@ test('the chair follows a mid-session /model switch, in BOTH directions', () => 
 test('no retired model version survives anywhere in the shipped protocol', () => {
   // Add a row here whenever a model is superseded; the value is the replacement.
   const RETIRED = [
-    [/Opus 4\.8/g, 'Opus 5.5'],
-    [/opus-4-8/g, 'claude-opus-5-5 (or the `opus` alias)'],
+    [/Opus 4\.8/g, 'Opus 5.6'],
+    [/opus-4-8/g, 'claude-opus-5-6 (or the `opus` alias)'],
     // 2026-10-16: the 5.5 / 5.1 lineup. The lookahead keeps "Opus 5.5" from matching "Opus 5".
-    [/Fable 5(?!\.\d|\d)/g, 'Fable 5.1'],
-    [/Opus 5(?!\.\d|\d)/g, 'Opus 5.5'],
-    [/Sonnet 5(?!\.\d|\d)/g, 'Sonnet 5.5'],
+    [/Fable 5(?!\.\d|\d)/g, 'Fable 5.2'],
+    [/Opus 5(?!\.\d|\d)/g, 'Opus 5.6'],
+    [/Sonnet 5(?!\.\d|\d)/g, 'Sonnet 5.6'],
+    // 2026-12-23: the 5.6 / 5.2 lineup. Haiku 5.5 is still current.
+    [/Fable 5\.1(?!\d)/g, 'Fable 5.2'],
+    [/Opus 5\.5(?!\d)/g, 'Opus 5.6'],
+    [/Sonnet 5\.5(?!\d)/g, 'Sonnet 5.6'],
     [/Haiku 4\.5/g, 'Haiku 5.5'],
     [/haiku-4-5/g, 'claude-haiku-5-5 (or the `haiku` alias)'],
   ];
@@ -803,4 +807,39 @@ test('shouldSkipPrompt: normal and existing bypass rules', () => {
   for (const p of ['', '~ hello there my friend', '/vzt-route something long enough', '# remember this thing please', 'too short']) {
     assert.equal(shouldSkipPrompt(p), true, p);
   }
+});
+
+test('stripPasted: the closing tag the harness really writes carries the id', () => {
+  const paste = '<pasted_content id="091e">\n' + 'design the architecture of the whole system '.repeat(50) + '\n</pasted_content id="091e">';
+  assert.equal(stripPasted(`${paste}\nrename this variable to userId please`), 'rename this variable to userId please');
+  assert.equal(stripPasted(`compare ${paste} with ${paste} for me`).replace(/\s+/g, ' '), 'compare with for me');
+  assert.equal(shouldSkipPrompt(paste), true);
+  assert.equal(stripPasted('look at this <pasted_content id="2">never closed'), 'look at this');
+});
+test('shouldSkipPrompt: an Orca mail wake-up is not a task, a prompt about one is', () => {
+  for (const n of ['1 orchestration message', '12 orchestration messages']) {
+    assert.equal(shouldSkipPrompt(`You have ${n}. Run \`orca orchestration check --terminal term_eb06\`.`), true, n);
+  }
+  assert.equal(shouldSkipPrompt('fix the bug where it says You have 1 orchestration message twice'), false);
+});
+test('the hook says nothing when no signal matched, but still logs the decision', () => {
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'vzt-quiet-'));
+  const hook = path.join(REPO_ROOT, 'hooks', 'vzt-route-classifier.mjs');
+  const run = (prompt) => execFileSync(process.execPath, [hook], {
+    input: JSON.stringify({ prompt, session_id: 's', cwd: state }),
+    env: { ...process.env, VZT_ROUTER_STATE_DIR: state, CLAUDE_CONFIG_DIR: state }, encoding: 'utf8',
+  });
+  const logged = () => fs.readFileSync(path.join(state, 'decisions.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.equal(classify('okay sounds good to me then').matched.length, 0, 'fixture must match no signal');
+  assert.equal(run('okay sounds good to me then'), '');
+  assert.equal(logged().length, 1);
+  assert.match(run('@opus okay sounds good to me then'), /VZT-ROUTE/, 'an override is a signal');
+  assert.match(run('refactor the entire payment module'), /VZT-ROUTE/);
+  assert.equal(logged().length, 3);
+  // An active ship run is still announced on a no-signal prompt, without the guess.
+  fs.mkdirSync(path.join(state, '.vzt/ship/demo'), { recursive: true });
+  fs.writeFileSync(path.join(state, '.vzt/ship/demo/LEDGER.jsonl'), JSON.stringify({ kind: 'run_started', runId: 'r1', slug: 'demo', specPath: '/x' }) + '\n');
+  const out = run('okay sounds good to me then');
+  assert.match(out, /VZT-SHIP/);
+  assert.doesNotMatch(out, /VZT-ROUTE/);
 });
